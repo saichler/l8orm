@@ -174,16 +174,13 @@ func (this *Postgres) readWithIndex(q ifs.IQuery, resources ifs.IResources) ifs.
 
 	if exists && cached.stamp == currentStamp {
 		cached.touch()
-		return this.readByRecKeys(q, cached.pageKeys(q.Page(), q.Limit()), cached.metadata, resources)
+		page := this.readByRecKeys(q, cached.pageKeys(q.Page(), q.Limit()), cached.metadata, resources)
+		return this.scopePage(page, cached.metadata, resources, aaaId)
 	}
 
 	recKeys, metadata, err := this.readRecKeys(q)
 	if err != nil {
 		return object.NewError(err.Error())
-	}
-
-	if aaaId != "" && resources.Security() != nil {
-		recKeys, metadata = this.filterRecKeysBySecurity(q, recKeys, resources, aaaId)
 	}
 
 	this.indexMtx.Lock()
@@ -196,14 +193,19 @@ func (this *Postgres) readWithIndex(q ifs.IQuery, resources ifs.IResources) ifs.
 	this.indexQueries[hash] = cached
 	this.indexMtx.Unlock()
 
-	return this.readByRecKeys(q, cached.pageKeys(q.Page(), q.Limit()), metadata, resources)
+	page := this.readByRecKeys(q, cached.pageKeys(q.Page(), q.Limit()), metadata, resources)
+	return this.scopePage(page, metadata, resources, aaaId)
 }
 
-// filterRecKeysBySecurity fetches full objects for the RecKeys, applies ScopeItem
-// to each, and returns only the RecKeys that pass the security filter.
-func (this *Postgres) filterRecKeysBySecurity(q ifs.IQuery, recKeys []string, resources ifs.IResources, aaaId string) ([]string, *l8api.L8MetaData) {
-	if len(recKeys) == 0 {
-		return recKeys, &l8api.L8MetaData{}
+// scopePage applies the user's row-level security (ScopeItem) to the elements
+// of one page only. It used to run over every RecKey of the query before
+// paging, which loaded the full object graph of the whole table on each cache
+// miss (30k targets with their hosts and protocols for a 20-row page) and
+// timed out. Rows the user may not see are dropped from the page; the page is
+// returned as is when nothing is dropped.
+func (this *Postgres) scopePage(page ifs.IElements, metadata *l8api.L8MetaData, resources ifs.IResources, aaaId string) ifs.IElements {
+	if aaaId == "" || resources.Security() == nil || page == nil || page.Error() != nil {
+		return page
 	}
 
 	uuid := ""
@@ -211,36 +213,20 @@ func (this *Postgres) filterRecKeysBySecurity(q ifs.IQuery, recKeys []string, re
 		uuid = resources.SysConfig().LocalUuid
 	}
 
-	elements := this.readByRecKeys(q, recKeys, nil, resources)
-	if elements == nil || elements.Error() != nil {
-		return recKeys, &l8api.L8MetaData{}
-	}
-
-	elems := elements.Elements()
-	filteredKeys := make([]string, 0, len(recKeys))
-
-	for i, elem := range elems {
+	elems := page.Elements()
+	visible := make([]interface{}, 0, len(elems))
+	for _, elem := range elems {
 		if elem == nil {
 			continue
 		}
-		if i >= len(recKeys) {
-			break
-		}
-		scoped := resources.Security().ScopeItem(resources, elem, uuid, aaaId)
-		if scoped != nil {
-			filteredKeys = append(filteredKeys, recKeys[i])
+		if resources.Security().ScopeItem(resources, elem, uuid, aaaId) != nil {
+			visible = append(visible, elem)
 		}
 	}
-
-	metadata := &l8api.L8MetaData{
-		KeyCount: &l8api.L8Count{
-			Counts: map[string]float64{
-				"Total": float64(len(filteredKeys)),
-			},
-		},
+	if len(visible) == len(elems) {
+		return page
 	}
-
-	return filteredKeys, metadata
+	return object.NewQueryResult(visible, metadata)
 }
 
 // readRecKeys fetches only RecKeys for the root table (for cache population).
