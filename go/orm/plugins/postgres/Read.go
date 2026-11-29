@@ -29,6 +29,9 @@ import (
 // ReadRelational executes a query and returns raw relational data.
 // It fetches data from all tables in the query's type hierarchy and
 // returns the results as L8OrmRData along with metadata (record counts).
+// When the query has criteria on the root table, the root table is read first
+// and then, level by level, only the child rows of the rows that were read
+// (see readChildRows). Otherwise every table is read in full.
 func (this *Postgres) ReadRelational(query ifs.IQuery) (*l8orms.L8OrmRData, *l8api.L8MetaData, error) {
 	data, err := convert.NewRelationsDataForQuery(query)
 	if err != nil {
@@ -64,7 +67,14 @@ func (this *Postgres) ReadRelational(query ifs.IQuery) (*l8orms.L8OrmRData, *l8a
 
 	var rootTableStatement *stmt.Statement
 
+	rootType := query.RootType().TypeName
+	children, byParent := childTypesOf(query)
+	byParent = byParent && stmt.HasRootCriteria(query)
+
 	for tableName, table := range data.Tables {
+		if byParent && tableName != rootType {
+			continue
+		}
 		node, ok := this.res.Introspector().NodeByTypeName(tableName)
 		if !ok {
 			return nil, nil, errors.New("table not found " + data.RootTypeName)
@@ -91,24 +101,13 @@ func (this *Postgres) ReadRelational(query ifs.IQuery) (*l8orms.L8OrmRData, *l8a
 			return nil, nil, err
 		}
 		for _, row := range dataRow {
-			fldName := nameOfField(row.RecKey)
-			if table.InstanceRows == nil {
-				table.InstanceRows = make(map[string]*l8orms.L8OrmInstanceRows)
-			}
-			if table.InstanceRows[row.ParentKey] == nil {
-				table.InstanceRows[row.ParentKey] = &l8orms.L8OrmInstanceRows{}
-			}
-			if table.InstanceRows[row.ParentKey].AttributeRows == nil {
-				table.InstanceRows[row.ParentKey].AttributeRows = make(map[string]*l8orms.L8OrmAttributeRows)
-			}
-			if table.InstanceRows[row.ParentKey].AttributeRows[fldName] == nil {
-				table.InstanceRows[row.ParentKey].AttributeRows[fldName] = &l8orms.L8OrmAttributeRows{}
-			}
-			if table.InstanceRows[row.ParentKey].AttributeRows[fldName].Rows == nil {
-				table.InstanceRows[row.ParentKey].AttributeRows[fldName].Rows = make([]*l8orms.L8OrmRow, 0)
-			}
-			attrRows := table.InstanceRows[row.ParentKey].AttributeRows[fldName]
-			attrRows.Rows = append(attrRows.Rows, row)
+			this.addRowToTable(table, row)
+		}
+	}
+	if byParent {
+		err = this.readChildRows(tx, data, query, children)
+		if err != nil {
+			return nil, nil, err
 		}
 	}
 	return data, rootTableStatement.MetaData(tx), nil
@@ -317,7 +316,15 @@ func (this *Postgres) readByRecKeys(query ifs.IQuery, recKeys []string, metadata
 		recKeyOrder[key] = i
 	}
 
+	// The page's root rows are always read by key, so their child rows are too,
+	// with or without criteria.
+	rootType := query.RootType().TypeName
+	children, byParent := childTypesOf(query)
+
 	for tableName, table := range data.Tables {
+		if byParent && tableName != rootType {
+			continue
+		}
 		node, ok := this.res.Introspector().NodeByTypeName(tableName)
 		if !ok {
 			return object.NewError("table not found " + tableName)
@@ -378,6 +385,12 @@ func (this *Postgres) readByRecKeys(query ifs.IQuery, recKeys []string, metadata
 			if row != nil {
 				this.addRowToTable(table, row)
 			}
+		}
+	}
+	if byParent {
+		err = this.readChildRows(tx, data, query, children)
+		if err != nil {
+			return object.NewError(err.Error())
 		}
 	}
 

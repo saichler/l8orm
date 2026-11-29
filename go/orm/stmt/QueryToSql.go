@@ -377,9 +377,34 @@ func (this *Statement) Query2RecKeysSql(query ifs.IQuery, typeName string) strin
 	return buff.String()
 }
 
+// HasRootCriteria returns true if the query has criteria on its root table, so
+// the root table's SELECT has a WHERE clause. Criteria that are only on the
+// attributes of child tables do not count.
+func HasRootCriteria(query ifs.IQuery) bool {
+	if query == nil || isNil(query.Criteria()) {
+		return false
+	}
+	ok, _ := expression(query.Criteria(), query.RootType().TypeName)
+	return ok
+}
+
 // Query2SqlByRecKeys generates SQL to fetch rows by specific RecKeys.
 // Used by the primary index to fetch full data for a page of cached RecKeys.
 func (this *Statement) Query2SqlByRecKeys(typeName string, recKeys []string) string {
+	return this.query2SqlByKeys(typeName, "RecKey", recKeys)
+}
+
+// Query2SqlByParentKeys generates SQL to fetch the rows of a child table that
+// belong to specific parents. A parent's key is its full key (its ParentKey
+// followed by its RecKey). ParentKey is the first column of the table's
+// primary key, so the rows are found through its index.
+func (this *Statement) Query2SqlByParentKeys(typeName string, parentKeys []string) string {
+	return this.query2SqlByKeys(typeName, "ParentKey", parentKeys)
+}
+
+// query2SqlByKeys generates SQL to fetch all the columns of the rows whose key
+// column (ParentKey or RecKey) is one of the keys.
+func (this *Statement) query2SqlByKeys(typeName, keyColumn string, keys []string) string {
 	buff := bytes.Buffer{}
 	buff.WriteString("SELECT ")
 
@@ -397,10 +422,12 @@ func (this *Statement) Query2SqlByRecKeys(typeName string, recKeys []string) str
 
 	buff.WriteString(" FROM ")
 	buff.WriteString(typeName)
-	buff.WriteString(" WHERE RecKey IN (")
+	buff.WriteString(" WHERE ")
+	buff.WriteString(keyColumn)
+	buff.WriteString(" IN (")
 
 	first = true
-	for _, key := range recKeys {
+	for _, key := range keys {
 		if !first {
 			buff.WriteString(",")
 		}
