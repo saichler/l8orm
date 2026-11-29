@@ -40,7 +40,12 @@ func (this *OrmService) do(action ifs.Action, pb ifs.IElements, vnic ifs.IVNic) 
 	// Cache elements before writing to DB
 	this.cacheAction(action, pb, vnic)
 
-	err := this.orm.Write(action, pb, vnic.Resources())
+	var err error
+	if action == ifs.PUT {
+		err = this.replace(pb, vnic)
+	} else {
+		err = this.orm.Write(action, pb, vnic.Resources())
+	}
 
 	if err != nil {
 		return object.NewError(err.Error())
@@ -54,6 +59,43 @@ func (this *OrmService) do(action ifs.Action, pb ifs.IElements, vnic ifs.IVNic) 
 	}
 
 	return object.New(nil, &l8web.L8Empty{})
+}
+
+// replace is PUT: GET the old element by its key, DELETE it, POST the new one.
+func (this *OrmService) replace(pb ifs.IElements, vnic ifs.IVNic) error {
+	for _, elem := range pb.Elements() {
+		if elem == nil {
+			continue
+		}
+		newElem := object.New(nil, elem)
+
+		// GET the old element, using the object key
+		query, err := ElementToQuery(newElem, this.sla.ServiceItem(), vnic)
+		if err != nil {
+			return err
+		}
+		oldElem := this.orm.Read(query, vnic.Resources())
+		if oldElem.Error() != nil {
+			return oldElem.Error()
+		}
+
+		// DELETE the old element
+		if oldElem.Element() != nil {
+			query, err = ElementToQuery(oldElem, this.sla.ServiceItem(), vnic)
+			if err != nil {
+				return err
+			}
+			if err = this.orm.Delete(query, vnic.Resources()); err != nil {
+				return err
+			}
+		}
+
+		// POST the new element
+		if err = this.orm.Write(ifs.POST, newElem, vnic.Resources()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // cacheAction updates the cache based on the action type.
