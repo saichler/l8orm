@@ -229,9 +229,13 @@ func (this *OrmService) Failed(pb ifs.IElements, vnic ifs.IVNic, msg *ifs.Messag
 	return nil
 }
 
-// TransactionConfig returns this service as the transaction configuration.
-// The OrmService itself implements ITransactionConfig for transaction management.
+// TransactionConfig returns this service as the transaction configuration, unless
+// its SLA explicitly turned transactions off with SetTransactional(false). An SLA
+// that never sets it stays transactional, as before.
 func (this *OrmService) TransactionConfig() ifs.ITransactionConfig {
+	if this.sla != nil && this.sla.TransactionalSet() && !this.sla.Transactional() {
+		return nil
+	}
 	return this
 }
 
