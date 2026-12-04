@@ -10,8 +10,3 @@ rm -rf vendor
 go mod init
 GOPROXY=direct GOPRIVATE=github.com go mod tidy
 go mod vendor
-
-git add go.mod
-git add go.sum
-git commit -m "Update go mod"
-git push -u
