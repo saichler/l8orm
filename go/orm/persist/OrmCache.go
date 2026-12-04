@@ -15,6 +15,7 @@ limitations under the License.
 package persist
 
 import (
+	"github.com/saichler/l8reflect/go/reflect/helping"
 	"github.com/saichler/l8srlz/go/serialize/object"
 	"github.com/saichler/l8types/go/ifs"
 	"github.com/saichler/l8types/go/types/l8api"
@@ -113,12 +114,18 @@ func (this *OrmService) cacheFetch(query ifs.IQuery) ifs.IElements {
 // cacheElements caches all elements from an IElements result.
 // Used after DB reads to populate the cache.
 // No-op if cache is nil or elements is nil/has error.
+// The database never holds operational fields (live state), so an element
+// already in the cache keeps its operational values: they are copied into the
+// element read from the database before it replaces the cached one.
 func (this *OrmService) cacheElements(elements ifs.IElements) {
 	if this.cache == nil || elements == nil || elements.Error() != nil {
 		return
 	}
 	for _, elem := range elements.Elements() {
 		if elem != nil {
+			if cached, ok := this.cacheGet(elem); ok {
+				helping.CopyOperational(this.node, cached, elem)
+			}
 			// notify=false: this populates the cache from a read (DB fetch),
 			// never a real state change -- must not broadcast.
 			this.cachePost(elem, false, nil)

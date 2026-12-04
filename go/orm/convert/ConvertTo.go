@@ -19,6 +19,7 @@ import (
 	"errors"
 	"github.com/saichler/l8orm/go/orm/common"
 	"github.com/saichler/l8orm/go/types/l8orms"
+	"github.com/saichler/l8reflect/go/reflect/helping"
 	"reflect"
 	"strconv"
 	strings2 "strings"
@@ -105,7 +106,11 @@ func TypeOf(v reflect.Value) (string, error) {
 // convertTo recursively converts a single Go value into relational table rows.
 // It handles struct fields by storing simple values in columns and recursively
 // processing nested structs, slices, and maps into their respective tables.
-// For PATCH actions, zero values are skipped to enable partial updates.
+// For PATCH actions, zero values are skipped to enable partial updates, and a
+// row that sets nothing but its primary key is not added, so a PATCH that
+// changes nothing in the database writes nothing. Operational fields (live
+// state, l8types decorators.proto) are never written: their column stays empty
+// and their sub-table gets no rows.
 func convertTo(action ifs.Action, value reflect.Value, parentKey, myKey string, node *l8reflect.L8Node, data *l8orms.L8OrmRData, res ifs.IResources) error {
 	if value.Kind() == reflect.Ptr {
 		value = value.Elem()
@@ -124,7 +129,12 @@ func convertTo(action ifs.Action, value reflect.Value, parentKey, myKey string, 
 	row.ColumnValues = make(map[int32][]byte)
 
 	subTableAttributes := make(map[string]*l8reflect.L8Node)
+	keyFields := primaryKeyFields(node)
+	hasValue := false
 	for attrName, attrNode := range node.Attributes {
+		if helping.OperationalField(node, attrName) {
+			continue
+		}
 		if attrNode.IsStruct {
 			if common.IsTimeSeriesType(attrNode.TypeName) {
 				extractTsData(value, node, attrName, data, res)
@@ -143,6 +153,9 @@ func convertTo(action ifs.Action, value reflect.Value, parentKey, myKey string, 
 			err := SetValueToRow(row, col, fieldValue)
 			if err != nil {
 				return err
+			}
+			if !keyFields[attrName] {
+				hasValue = true
 			}
 		}
 	}
@@ -178,8 +191,41 @@ func convertTo(action ifs.Action, value reflect.Value, parentKey, myKey string, 
 		}
 	}
 
+	if action == ifs.PATCH && !hasValue {
+		return nil
+	}
 	attributeRows.Rows = append(attributeRows.Rows, row)
 	return nil
+}
+
+// primaryKeyFields returns the primary key fields of a type's node as a set.
+func primaryKeyFields(node *l8reflect.L8Node) map[string]bool {
+	result := make(map[string]bool)
+	if node.Decorators == nil {
+		return result
+	}
+	dec := node.Decorators[int32(l8reflect.L8DecoratorType_Primary)]
+	if dec == nil {
+		return result
+	}
+	for _, f := range dec.Fields {
+		result[f] = true
+	}
+	return result
+}
+
+// HasRows reports whether relational data holds at least one row to write.
+func HasRows(data *l8orms.L8OrmRData) bool {
+	for _, table := range data.Tables {
+		for _, instRows := range table.InstanceRows {
+			for _, attrRows := range instRows.AttributeRows {
+				if len(attrRows.Rows) > 0 {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // TableAndRowsCreate creates or retrieves the table and attribute rows for a given node.

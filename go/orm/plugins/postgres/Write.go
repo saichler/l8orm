@@ -117,7 +117,7 @@ func (this *Postgres) Write(action ifs.Action, elems ifs.IElements, resources if
 			return relData.Error()
 		}
 		data := relData.Element().(*l8orms.L8OrmRData)
-		if err := this.WriteRelational(action, data); err != nil {
+		if err := this.writeRows(action, data); err != nil {
 			return err
 		}
 		return this.writeTsData(data)
@@ -144,7 +144,7 @@ func (this *Postgres) Write(action ifs.Action, elems ifs.IElements, resources if
 		}
 
 		data := relData.Element().(*l8orms.L8OrmRData)
-		if err := this.WriteRelational(action, data); err != nil {
+		if err := this.writeRows(action, data); err != nil {
 			return err
 		}
 		if err := this.writeTsData(data); err != nil {
@@ -152,6 +152,15 @@ func (this *Postgres) Write(action ifs.Action, elems ifs.IElements, resources if
 		}
 	}
 	return nil
+}
+
+// writeRows writes the relational rows, if there are any. A PATCH of only
+// operational or zero values has none, and opens no transaction.
+func (this *Postgres) writeRows(action ifs.Action, data *l8orms.L8OrmRData) error {
+	if !convert.HasRows(data) {
+		return nil
+	}
+	return this.WriteRelational(action, data)
 }
 
 func (this *Postgres) writeTsData(data *l8orms.L8OrmRData) error {

@@ -23,6 +23,7 @@ import (
 	"github.com/saichler/l8orm/go/types/l8orms"
 	"github.com/saichler/l8srlz/go/serialize/object"
 	"github.com/saichler/l8types/go/ifs"
+	"github.com/saichler/l8types/go/types/l8reflect"
 	"github.com/saichler/l8utils/go/utils/cache"
 )
 
@@ -34,6 +35,7 @@ type OrmService struct {
 	tsdb  common.ITSDB               // Time series database plugin
 	sla   *ifs.ServiceLevelAgreement // Service configuration and metadata
 	cache *cache.Cache               // Optional in-memory cache layer
+	node  *l8reflect.L8Node          // The service item's node, for the cache's operational fields
 }
 
 // Activate registers an OrmService with the service mesh.
@@ -85,6 +87,11 @@ func (this *OrmService) Activate(sla *ifs.ServiceLevelAgreement, vnic ifs.IVNic)
 	// Initialize cache if enabled
 	if len(this.sla.Args()) > 1 {
 		if enableCache, ok := this.sla.Args()[1].(bool); ok && enableCache {
+			node, err := vnic.Resources().Introspector().Inspect(sla.ServiceItem())
+			if err != nil {
+				return err
+			}
+			this.node = node
 			initElements := this.loadCacheInitElements(vnic)
 			this.cache = cache.NewCache(sla.ServiceItem(), initElements, nil, vnic.Resources())
 			vnic.Resources().Logger().Info("Cache enabled for ", sla.ServiceName(), " with ", len(initElements), " elements")
