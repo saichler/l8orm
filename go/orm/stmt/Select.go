@@ -70,39 +70,35 @@ func (this *Statement) createSelectStatement(tx *sql.Tx) error {
 }
 
 // Row scans a single row from a SQL result set into an L8OrmRow.
-// It handles type conversions and serializes values for storage.
+// It handles type conversions and serializes values for storage. A NULL
+// column gets no column value, so its field keeps its zero value.
 func (this *Statement) Row(rows *sql.Rows) (*l8orms.L8OrmRow, error) {
 	args, err := this.NewArgs()
-	vals := make([]interface{}, len(args))
+	if err != nil {
+		return nil, err
+	}
+	if err = rows.Scan(args...); err != nil {
+		return nil, err
+	}
 	row := &l8orms.L8OrmRow{}
-	if err != nil {
-		return nil, err
-	}
-	err = rows.Scan(args...)
-	if err != nil {
-		return nil, err
-	}
-	if err == nil {
-		for i, arg := range args {
-			vals[i] = reflect.ValueOf(arg).Elem().Interface()
+	row.ParentKey = *args[0].(*string)
+	row.RecKey = *args[1].(*string)
+	for i := 2; i < len(args); i++ {
+		col := args[i].(*nullable)
+		if col.null {
+			continue
 		}
-		row.ParentKey = vals[0].(string)
-		row.RecKey = vals[1].(string)
-	} else {
-		return nil, err
-	}
-	for i := 2; i < len(vals); i++ {
 		attr := this.node.Attributes[this.fields[i]]
 		pos := this.columns[this.fields[i]]
 		var value interface{}
 		if attr.IsMap || attr.IsSlice {
-			v, e := strings.FromString(vals[i].(string), this.registy)
+			v, e := strings.FromString(col.Value().(string), this.registy)
 			if e != nil {
 				return nil, e
 			}
 			value = v.Interface()
 		} else {
-			value = vals[i]
+			value = col.Value()
 		}
 		obj := object.NewEncode()
 		obj.Add(value)
@@ -114,8 +110,8 @@ func (this *Statement) Row(rows *sql.Rows) (*l8orms.L8OrmRow, error) {
 	return row, nil
 }
 
-// NewArgs creates a slice of pointers for scanning row values from SQL results.
-// Each pointer is typed according to the corresponding column's type.
+// NewArgs creates the scan destinations for a row: the two keys, then a
+// nullable per column, typed according to the column's field.
 func (this *Statement) NewArgs() ([]interface{}, error) {
 	args := make([]interface{}, len(this.fields))
 	parentKey := ""
@@ -132,7 +128,7 @@ func (this *Statement) NewArgs() ([]interface{}, error) {
 			}
 			typ = info.Type()
 		}
-		args[i] = reflect.New(typ).Interface()
+		args[i] = newNullable(typ)
 	}
 	return args, nil
 }
