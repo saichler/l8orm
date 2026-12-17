@@ -80,6 +80,7 @@ func (this *Postgres) ReadRelational(query ifs.IQuery) (*l8orms.L8OrmRData, *l8a
 			return nil, nil, errors.New("table not found " + data.RootTypeName)
 		}
 		statement := stmt.NewStatement(node, table.Columns, query, this.res.Registry())
+		statement.SetSecurity(this.res.Security())
 		st, err := statement.SelectStatement(tx)
 		if err != nil {
 			return nil, nil, err
@@ -331,6 +332,7 @@ func (this *Postgres) readByRecKeys(query ifs.IQuery, recKeys []string, metadata
 		}
 
 		statement := stmt.NewStatement(node, table.Columns, query, this.res.Registry())
+		statement.SetSecurity(this.res.Security())
 
 		var sqlStr string
 		if strings.ToLower(tableName) == strings.ToLower(query.RootType().TypeName) {

@@ -20,6 +20,8 @@ package stmt
 
 import (
 	"database/sql"
+	"errors"
+	"github.com/saichler/l8reflect/go/reflect/helping"
 	"github.com/saichler/l8orm/go/types/l8orms"
 	"reflect"
 
@@ -43,6 +45,14 @@ type Statement struct {
 	selectStmt   *sql.Stmt      // Cached prepared SELECT statement
 	updateStmt   *sql.Stmt      // Cached prepared UPDATE statement
 	metaDataStmt *sql.Stmt      // Cached prepared COUNT statement
+
+	security ifs.ISecurityProvider // Encrypts and decrypts the secret columns
+}
+
+// SetSecurity sets the provider that encrypts the secret columns on write and
+// decrypts them on read.
+func (this *Statement) SetSecurity(security ifs.ISecurityProvider) {
+	this.security = security
 }
 
 // NewStatement creates a new Statement for the given type node and column schema.
@@ -73,11 +83,55 @@ func (this *Statement) RowValues(action ifs.Action, row *l8orms.L8OrmRow) ([]int
 		}
 		if action == ifs.PATCH && isZeroValue(val) {
 			result[fieldPos-1] = nil
-		} else {
-			result[fieldPos-1] = val
+			continue
 		}
+		if this.isSecret(attrName) {
+			val, err = this.encrypt(attrName, val)
+			if err != nil {
+				return nil, err
+			}
+		}
+		result[fieldPos-1] = val
 	}
 	return result, nil
+}
+
+// isSecret reports whether the model marks the column's field as secret.
+func (this *Statement) isSecret(attrName string) bool {
+	return helping.FieldHasDecorator(this.node, l8reflect.L8DecoratorType_Secret, attrName)
+}
+
+// encrypt encrypts a secret column's value. Only a string field can be a
+// secret column: the encrypted value is text. An empty value stays empty.
+func (this *Statement) encrypt(attrName string, val interface{}) (interface{}, error) {
+	text, ok := val.(string)
+	if !ok {
+		return nil, errors.New(strings.New(attrName, " of ", this.node.TypeName,
+			" is secret, but only a string field can be stored as a secret").String())
+	}
+	if text == "" {
+		return text, nil
+	}
+	if this.security == nil {
+		return nil, errors.New(strings.New("no security provider to encrypt ", attrName, " of ", this.node.TypeName).String())
+	}
+	return this.security.Encrypt([]byte(text))
+}
+
+// decrypt decrypts a secret column's value read from the database.
+func (this *Statement) decrypt(attrName string, val interface{}) (interface{}, error) {
+	text, ok := val.(string)
+	if !ok || text == "" {
+		return val, nil
+	}
+	if this.security == nil {
+		return nil, errors.New(strings.New("no security provider to decrypt ", attrName, " of ", this.node.TypeName).String())
+	}
+	plain, err := this.security.Decrypt(text)
+	if err != nil {
+		return nil, errors.New(strings.New("cannot decrypt ", attrName, " of ", this.node.TypeName, ": ", err.Error()).String())
+	}
+	return string(plain), nil
 }
 
 // isZeroValue checks if a value is the zero value for its type.

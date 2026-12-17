@@ -100,6 +100,12 @@ func (this *Statement) Row(rows *sql.Rows) (*l8orms.L8OrmRow, error) {
 		} else {
 			value = col.Value()
 		}
+		if this.isSecret(this.fields[i]) {
+			value, err = this.decrypt(this.fields[i], value)
+			if err != nil {
+				return nil, err
+			}
+		}
 		obj := object.NewEncode()
 		obj.Add(value)
 		if row.ColumnValues == nil {

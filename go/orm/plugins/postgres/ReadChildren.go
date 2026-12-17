@@ -140,6 +140,7 @@ func (this *Postgres) readRowsByParentKeys(tx *sql.Tx, typeName string, table *l
 		return nil, errors.New("table not found " + typeName)
 	}
 	statement := stmt.NewStatement(node, table.Columns, query, this.res.Registry())
+	statement.SetSecurity(this.res.Security())
 	if len(parentKeys) > maxParentKeys {
 		return this.readAndFilterByParentKeys(tx, statement, parentKeys)
 	}

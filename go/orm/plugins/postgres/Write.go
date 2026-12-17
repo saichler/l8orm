@@ -70,6 +70,7 @@ func (this *Postgres) writeData(action ifs.Action, data *l8orms.L8OrmRData) erro
 			return err
 		}
 		statement := stmt.NewStatement(node, table.Columns, nil, this.res.Registry())
+		statement.SetSecurity(this.res.Security())
 
 		var sqlStmt *sql.Stmt
 		if action == ifs.PATCH {
