@@ -4,7 +4,7 @@
 Layer 8 Ecosystem is licensed under the Apache License, Version 2.0.
 You may obtain a copy of the License at:
 
-    http://www.apache.org/licenses/LICENSE-2.0
+	http://www.apache.org/licenses/LICENSE-2.0
 
 Unless required by applicable law or agreed to in writing, software
 distributed under the License is distributed on an "AS IS" BASIS,
@@ -15,6 +15,7 @@ limitations under the License.
 package convert
 
 import (
+	"errors"
 	"github.com/saichler/l8orm/go/orm/common"
 	"github.com/saichler/l8orm/go/types/l8orms"
 	"github.com/saichler/l8types/go/types/l8api"
@@ -64,6 +65,8 @@ func convertFrom(node *l8reflect.L8Node, parentKey string, data *l8orms.L8OrmRDa
 	rows := make(map[string]interface{}, 0)
 	// Track insertion order for root queries to preserve sort order
 	orderedInstances := make([]interface{}, 0, len(attributeRows.Rows))
+	// The row keys in read order, to place keyed list elements
+	orderedKeys := make([]string, 0, len(attributeRows.Rows))
 	subTableAttributes := make(map[string]*l8reflect.L8Node)
 	subAttributesFull := false
 	for _, row := range attributeRows.Rows {
@@ -106,10 +109,11 @@ func convertFrom(node *l8reflect.L8Node, parentKey string, data *l8orms.L8OrmRDa
 		subAttributesFull = true
 		rows[row.RecKey] = instance
 		orderedInstances = append(orderedInstances, instance)
+		orderedKeys = append(orderedKeys, row.RecKey)
 	}
 
 	if node.IsSlice {
-		return convertRowsToSlice(rows, node, res.Registry())
+		return convertRowsToSlice(rows, orderedKeys, node, res.Registry())
 	}
 	if node.IsMap {
 		v, e := convertRowsToMap(rows, node, res.Registry())
@@ -129,22 +133,27 @@ func convertFrom(node *l8reflect.L8Node, parentKey string, data *l8orms.L8OrmRDa
 	return rows, nil
 }
 
-// convertRowsToSlice transforms a map of rows into a typed slice.
-// The row keys contain slice indices in the format "FieldName[index]",
-// which are used to place elements in the correct slice positions.
-func convertRowsToSlice(rows map[string]interface{}, node *l8reflect.L8Node, r ifs.IRegistry) (interface{}, error) {
+// convertRowsToSlice transforms the rows of a list attribute into a typed slice.
+// A row key holds the element's position ("Items[2]") or, when the element type
+// has a primary key, that key ("Items[{24}a]"). A positioned element goes to its
+// position; keyed elements keep the order their rows were read in.
+func convertRowsToSlice(rows map[string]interface{}, order []string, node *l8reflect.L8Node, r ifs.IRegistry) (interface{}, error) {
 	info, e := r.Info(node.TypeName)
 	if e != nil {
 		return nil, e
 	}
 
 	slice := reflect.MakeSlice(reflect.SliceOf(reflect.New(info.Type()).Type()), len(rows), len(rows))
-	for key, value := range rows {
+	for i, key := range order {
 		index, e := GetSliceIndex(key)
 		if e != nil {
-			return nil, e
+			// A keyed element: the key is not a position.
+			index = i
 		}
-		slice.Index(index).Set(reflect.ValueOf(value))
+		if index < 0 || index >= len(rows) {
+			return nil, errors.New("list " + node.FieldName + " has no position for " + key)
+		}
+		slice.Index(index).Set(reflect.ValueOf(rows[key]))
 	}
 	return slice.Interface(), nil
 }
